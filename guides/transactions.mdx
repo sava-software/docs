@@ -28,23 +28,19 @@ if (simulation.error() != null) {
   throw new IllegalStateException("Simulation failed: " + simulation.error());
 }
 
-simulation.unitsConsumed().ifPresent(used -> {
-  final long limit = used + Math.max(1_000L, used / 10);
-  tx.setComputeUnitLimit(Math.clamp(limit, 0, 1_400_000));
-});
-final int loadedBytes = simulation.loadedAccountsDataSize();
-if (loadedBytes > 0) {
-  final long limit = loadedBytes + Math.max(1_024L, loadedBytes / 10);
-  tx.setAccountDataSizeLimit(Math.clamp(limit, 0, 64 * 1024 * 1024));
-}
-
+// If dealing with transactions that have dynamic onchain paths or accounts, 
+// increase the returned simulation values.
+tx.setComputeUnitLimit(simulation.unitsConsumed().getAsInt());
+tx.setAccountDataSizeLimit(simulation.loadedAccountsDataSize());
 tx.setRecentBlockHash(simulation.replacementBlockHash().blockhash());
+
 tx.sign(signer);
 final var signature = rpcClient.sendTransaction(Commitment.CONFIRMED, tx.base64EncodeToString()).join();
 ```
 
-Simulation supplies the blockhash. The example adds budget margins; adjust them for
-your program. Submission returns a signature; confirmation is a separate step.
+Simulation supplies the blockhash and both budgets. Usage can vary between runs, so
+add a margin if your program needs one. Submission returns a signature; confirmation
+is a separate step.
 
 ## Budgets and Priority Fees
 
