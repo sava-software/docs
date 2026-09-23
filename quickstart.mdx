@@ -59,4 +59,54 @@ with the published version you are using.
 <Tip>
   Signed libraries are published to both <a href="https://central.sonatype.com/search?namespace=software.sava" target="_blank">Maven Central</a> and the GitHub Package Repository.
 </Tip>
+
+### GitHub Packages
+
+Every release is also published to the GitHub Package Repository, and
+[idl-clients](/libraries/idl-clients) is published there only. Resolving from it
+needs a GitHub token with the `read:packages` scope.
+
+<Tabs>
+  <Tab title="Gradle">
+    ```kotlin settings.gradle.kts
+    dependencyResolutionManagement {
+      repositories {
+        mavenCentral()
+        maven {
+          url = uri("https://maven.pkg.github.com/sava-software/idl-clients")
+          credentials {
+            username = providers.gradleProperty("gpr.user").get()
+            password = providers.gradleProperty("gpr.token").get()
+          }
+        }
+      }
+    }
+    ```
+
+    Keep `gpr.user` and `gpr.token` in `~/.gradle/gradle.properties`, out of the project.
+
+  </Tab>
+
+  <Tab title="Maven">
+    ```xml pom.xml
+    <repositories>
+      <repository>
+        <id>sava-github</id>
+        <url>https://maven.pkg.github.com/sava-software/idl-clients</url>
+      </repository>
+    </repositories>
+    ```
+
+    ```xml settings.xml
+    <servers>
+      <server>
+        <id>sava-github</id>
+        <username>GITHUB_USERNAME</username>
+        <password>GITHUB_TOKEN</password>
+      </server>
+    </servers>
+    ```
+
+  </Tab>
+</Tabs>
 ---
