@@ -6,13 +6,14 @@ description: "Generated source and convenient clients to (de)serialize instructi
 
 <Card title="GitHub Repository" icon="github" horizontal={true} href="https://github.com/sava-software/idl-clients" />
 
-## [Dependencies](https://github.com/sava-software/idl-clients/blob/main/idl-clients-core/src/main/java/module-info.java)
+## Dependencies
 
-- java.net.http
-- org.bouncycastle.provider
-- systems.comodal.json_iterator
-- software.sava.core
-- software.sava.rpc
+Each module's `module-info.java` is the list of record.
+
+- [`idl-clients-spl`](https://github.com/sava-software/idl-clients/blob/main/idl-clients-spl/src/main/java/module-info.java):
+  `java.net.http`, `software.sava.core`, `software.sava.rpc`
+- [`idl-clients-bundle`](https://github.com/sava-software/idl-clients/blob/main/idl-clients-bundle/src/main/java/module-info.java):
+  the above, `software.sava.idl.clients.spl` and `systems.comodal.json_iterator`
 
 ## Supported Programs
 
@@ -22,7 +23,7 @@ account (de)serialization, plus hand-written convenience clients where useful.
 | Module               | Programs                                                                                                                                                                       |
 |----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `idl-clients-spl`    | Token, Token-2022, Associated Token Account, System, Stake, Stake Pool, Address Lookup Table, Memo, Compute Budget, signature verification precompiles, Attestation Service |
-| `idl-clients-bundle` | Jupiter, Kamino, Marginfi, Marinade, Metaplex, Meteora, Orca, Phoenix, Squads, CCTP, Loopscale, Neutral Trade, Pyth, Switchboard, Wormhole                                     |
+| `idl-clients-bundle` | Jupiter, Kamino, Marginfi, Marinade, Metaplex, Meteora, Orca, Phoenix, Squads, CCTP, Exponent, Loopscale, Neutral Trade, Pyth, Switchboard, Wormhole                           |
 
 ## Build Configuration
 
@@ -33,13 +34,18 @@ dependencies {
 }
 ```
 
+<Info>
+  These modules are published to GitHub Packages only; the
+  [quickstart](/quickstart#github-packages) shows the repository configuration.
+</Info>
+
 ## Usage Examples
 
 ### Create a Program Client
 
 The [idl-clients-spl](https://github.com/sava-software/idl-clients/tree/main/idl-clients-spl) module, used throughout
 the examples below, provides `SPLClient` and `SPLAccountClient` for working with tokens, associated token accounts,
-stake accounts, address lookup tables, etc.
+stake accounts, etc.
 
 ```java
 var solanaAccounts = SolanaAccounts.MAIN_NET;
@@ -104,10 +110,10 @@ try (var httpClient = HttpClient.newHttpClient()) {
 }
 ```
 
-`TxBuilder` currently builds only v1 transactions and accepts the same generated
-`Instruction` objects.
-See the [transaction guide](/guides/transactions) for v1 construction and signing. The
-mainnet examples on this page continue to use the supported legacy transaction factories.
+v1 transactions are supported on mainnet, and `TxBuilder` builds them from the same
+generated `Instruction` objects; see the [transaction guide](/guides/transactions) for
+construction and signing. The example above uses the legacy transaction factories, which
+remain supported.
 
 ### Transfer SOL
 
@@ -195,49 +201,22 @@ try (var httpClient = HttpClient.newHttpClient()) {
   
   var authorized = new Authorized(stakeAuthority, stakeAuthority);
   var lockup = new Lockup(new UnixTimestamp(0), new Epoch(0), PublicKey.NONE);
-  var initializeIx = SolanaStakeInterfaceProgram.initialize(
+  var initializeIx = StakeProgram.initialize(
       solanaAccounts.invokedStakeProgram(),
-      solanaAccounts,
       stakeAccountPubKey,
       authorized,
       lockup
   );
   
-  var delegateStakeIx = SolanaStakeInterfaceProgram.delegateStake(
+  var delegateStakeIx = StakeProgram.delegateStake(
       solanaAccounts.invokedStakeProgram(),
-      solanaAccounts,
       stakeAccountPubKey,
       validatorVoteAccount,
-      solanaAccounts.stakeConfig(),
       stakeAuthority
   );
   
   var instructions = List.of(createStakeAccountIx, initializeIx, delegateStakeIx);
 }
-```
-
-### Create & Extend Lookup Table
-
-```java
-// rpcClient, owner & feePayer from the examples above.
-var solanaAccounts = SolanaAccounts.MAIN_NET;
-var splClient = SPLClient.createClient(solanaAccounts);
-var splAccountClient = splClient.createAccountClient(owner, feePayer);
-
-var newAccounts = List.of(
-    PublicKey.fromBase58Encoded(""),
-    PublicKey.fromBase58Encoded(""),
-    PublicKey.fromBase58Encoded("")
-);
-
-long recentSlot = rpcClient.getSlot().join();
-
-var lookupTablePDA = splAccountClient.findLookupTableAddress(recentSlot);
-
-var createLookupTableIx = splAccountClient.createLookupTable(lookupTablePDA, recentSlot);
-var extendTableIx = splAccountClient.extendLookupTable(lookupTablePDA.publicKey(), newAccounts);
-
-var instructions = List.of(createLookupTableIx, extendTableIx);
 ```
 
 ### Durable Nonce Transactions
