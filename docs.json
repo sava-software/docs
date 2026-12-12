@@ -38,12 +38,6 @@
         ]
       },
       {
-        "group": "Releases",
-        "pages": [
-          "releases/25.11.0"
-        ]
-      },
-      {
         "group": "Project",
         "pages": [
           "project/contact",
