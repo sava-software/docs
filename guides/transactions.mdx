@@ -5,14 +5,13 @@ description: "Build, simulate, sign, and submit Solana transactions."
 
 ## Transaction Formats
 
-| Format | Construction | Address lookup tables |
-| --- | --- | --- |
-| Legacy | `Transaction.createTx(feePayer, instruction)` | No |
-| v0 | `Transaction.createTx(feePayer, instructions, lookupTable)` | Yes |
-| v1 | `TxBuilder.createBuilder()` | No |
+`TxBuilder.createBuilder()` builds v1 transactions. A v1 transaction carries every
+account in its message and uses no address lookup tables.
 
-`TxBuilder` builds v1 transactions. Use it with a cluster that has activated v1;
-legacy and v0 factories remain available.
+Creating v0 transactions is deprecated for removal; the
+[migration notes](https://github.com/sava-software/sava/blob/main/MIGRATION.md) list each
+deprecated method and what to use instead. `TransactionSkeleton` still reads legacy, v0 and
+v1 transactions, as [Read and Rebuild](#read-and-rebuild) shows.
 
 ## Build, Simulate, Sign, and Submit
 

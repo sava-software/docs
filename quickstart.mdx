@@ -18,15 +18,15 @@ with the published version you are using.
     <CodeGroup>
       ```kotlin build.gradle.kts
       dependencies {
-        implementation("software.sava:sava-core:$VERSION")
-        implementation("software.sava:sava-rpc:$VERSION")
+        implementation("software.sava:sava-core:VERSION")
+        implementation("software.sava:sava-rpc:VERSION")
       }
       ```
 
       ```groovy build.gradle
       dependencies {
-        implementation "software.sava:sava-core:$VERSION"
-        implementation "software.sava:sava-rpc:$VERSION"
+        implementation "software.sava:sava-core:VERSION"
+        implementation "software.sava:sava-rpc:VERSION"
       }
       ```
 
@@ -53,18 +53,19 @@ with the published version you are using.
 </Tabs>
 
 <Tip>
-  A <a href="https://github.com/sava-software/solana-version-catalog" target="_blank">Gradle Version Catalog and Platform (BOM)</a> is provided for each target version of Java.
+  A <a href="https://github.com/sava-software/solana-version-catalog" target="_blank">Gradle Version Catalog and Platform (BOM)</a> is provided for each target version of Java. It is published to the GitHub Package Repository only.
 </Tip>
 
 <Tip>
-  Signed libraries are published to both <a href="https://central.sonatype.com/search?namespace=software.sava" target="_blank">Maven Central</a> and the GitHub Package Repository.
+  `sava-core` and `sava-rpc` are signed and published to both <a href="https://central.sonatype.com/search?namespace=software.sava" target="_blank">Maven Central</a> and the GitHub Package Repository.
 </Tip>
 
 ### GitHub Packages
 
-Every release is also published to the GitHub Package Repository, and
-[idl-clients](/libraries/idl-clients) is published there only. Resolving from it
-needs a GitHub token with the `read:packages` scope.
+Every release is also published to the GitHub Package Repository.
+[idl-clients](/libraries/idl-clients) publishes every release there and selected
+releases to Maven Central. Resolving from GitHub Packages needs a
+[classic GitHub token](https://github.com/settings/tokens) with the `read:packages` scope.
 
 <Tabs>
   <Tab title="Gradle">

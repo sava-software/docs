@@ -12,7 +12,7 @@ description: 'HTTP and WebSocket JSON RPC Clients.'
 
 ## Features
 
-* Every active [HTTP RPC method](https://solana.com/docs/rpc/http) with typed response records.
+* Typed response records for the [HTTP RPC methods](https://solana.com/docs/rpc/http).
 * [WebSocket subscriptions](https://solana.com/docs/rpc/websocket) which automatically
   re-subscribe on re-connection, including a
   [generic passthrough](#provider-specific-subscriptions) for provider-specific methods.
@@ -95,8 +95,10 @@ System.out.format("Retrieved %d tables which are active and frozen.%n", accountI
 
 The built-in client automatically requests
 `maxSupportedTransactionVersion: 1` for `getTransaction` and for `getBlock` with
-`BlockTxDetails.full`. Both requests use Base64 transaction bytes. Other block-detail
-modes omit the version ceiling; request `full` to retrieve serialized transactions.
+`BlockTxDetails.full` or `BlockTxDetails.accounts`; `none` and `signatures` omit it.
+Both requests use Base64 transaction bytes. Request `full` to retrieve serialized
+transactions; `accounts` returns each transaction's `signatures()` and `accountKeys()`
+without its bytes.
 The destination node and cluster still determine which transaction versions are available.
 
 Given a transaction `signature`, inspect its wire version and v1 configuration:
@@ -133,7 +135,8 @@ if (block != null) {
 
 `version()` is `1` for v1, `0` for v0, and negative for legacy. Both skeleton helpers
 deserialize on each call and return `null` when transaction bytes are absent or empty.
-`BlockTx` reads the version from those bytes through its skeleton. Execution results,
+`Tx.version()` and `BlockTx.version()` hold the version the node served, negative for
+legacy or when the node sent none. Execution results,
 such as the fee and consumed compute units, are available through `meta()` when present.
 
 ### Version Errors & Submission Results
@@ -157,9 +160,11 @@ and submission, including how to adjust v1 limits after simulation.
 
 ### Request Encodings
 
-Use `RpcEncoding.base64`, or `RpcEncoding.base64_zstd` (`base64+zstd`) for account
-requests that support compression. Transaction fetch, simulation, and submission
-use Base64. Account parsing remains client-side through the typed account factories;
+Account data is requested as Base64. `getProgramAccounts(ProgramAccountsRequest)` also
+accepts `RpcEncoding.base64_zstd` (`base64+zstd`) through
+`ProgramAccountsRequest.build().encoding(...)`; it requires a `zstdDecompressor(...)`
+you supply, since Sava bundles no zstd library. Transaction fetch, simulation, and
+submission use Base64. Account parsing remains client-side through the typed account factories;
 `jsonParsed` is intentionally absent.
 
 ## WebSocket
@@ -193,7 +198,7 @@ try (var httpClient = HttpClient.newHttpClient()) {
 ```java
 var solanaAccounts = SolanaAccounts.MAIN_NET;
 var tokenProgram = solanaAccounts.tokenProgram();
-var tokenOwner = PublicKey.fromBase58Encoded("");
+var tokenOwner = PublicKey.fromBase58Encoded("<tokenOwner>");
 
 webSocket.programSubscribe(
     tokenProgram,
@@ -234,7 +239,7 @@ webSocket.subscribe(
     "transactionSubscribe", "transactionUnsubscribe", "transactionNotification",
     subscriptionKey,
     paramsJson,
-    TransactionNotification::parse,
+    parser, // your Function<JsonIterator, T>, applied at the notification's result value
     notification -> System.out.println(notification)
 );
 ```
