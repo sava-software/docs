@@ -9,12 +9,14 @@ mode: "wide"
 
 ## Configuration
 
+Run the commands below from the root of your Sava source checkout unless an example changes directories.
+
 <Info>
   **GitHub Access Token**: [Generate a classic token](https://github.com/settings/tokens) with the `read:packages` scope to access
   dependencies hosted on GitHub Package Repository.
 </Info>
 
-```properties .gradle/gradle.properties
+```properties ~/.gradle/gradle.properties
 savaGithubPackagesUsername=GITHUB_USERNAME
 savaGithubPackagesPassword=GITHUB_TOKEN
 ```
@@ -31,15 +33,49 @@ savaGithubPackagesPassword=GITHUB_TOKEN
 ./sava-vanity/genKeys.sh --prefix="abc" --outDir=".keys"
 ```
 
+### One encrypted address with an exact prefix
+
+By default, matching is case-insensitive and allows visually similar character substitutions.
+To find exactly one address beginning with the literal lowercase prefix `jstg`, disable those
+substitutions and use one worker:
+
+```shell
+./sava-vanity/genKeys.sh \
+  --prefix=jstg \
+  --pCaseSensitive=true \
+  --p1337Numbers=false \
+  --p1337Letters=false \
+  --numKeys=1 \
+  --numThreads=1 \
+  --sigVerify=true \
+  --keyFileFormat=properties \
+  --outDir=.keys \
+  --password
+```
+
+Enter your chosen password at both prompts. The encrypted key is saved as
+`.keys/jstg_/<address>.properties`. The `jstg_` directory is added automatically for a prefix-only search.
+Using one worker prevents concurrent matches from producing additional files after the requested count
+is reached.
+
 ### Docker
 
 Instead of running the local jlink binary, you can run a Docker image by passing the `docker` flag with the image name
 and tag.
 
-Build the image:
+Docker builds need the GitHub Packages credentials from the configuration above as exported
+environment variables named `ORG_GRADLE_PROJECT_savaGithubPackagesUsername` and
+`ORG_GRADLE_PROJECT_savaGithubPackagesPassword`. Your host's `~/.gradle/gradle.properties` is not
+read inside the container. Both the script's automatic build and the following explicit build
+pass these credentials through BuildKit secret mounts:
 
 ```shell
-docker build --build-arg PROJECT=sava-vanity -t sava-vanity:local -f sava-vanity/Dockerfile .
+docker build \
+  --build-arg PROJECT=sava-vanity \
+  --secret id=ORG_GRADLE_PROJECT_savaGithubPackagesUsername,env=ORG_GRADLE_PROJECT_savaGithubPackagesUsername \
+  --secret id=ORG_GRADLE_PROJECT_savaGithubPackagesPassword,env=ORG_GRADLE_PROJECT_savaGithubPackagesPassword \
+  -t sava-vanity:local \
+  -f sava-vanity/Dockerfile .
 ```
 
 Run it:
@@ -48,8 +84,8 @@ Run it:
 ./sava-vanity/genKeys.sh --docker="sava-vanity:local" --prefix="abc" --outDir=".keys"
 ```
 
-By default, the image is built only when it is not found locally. Pass the `build` flag to force a
-rebuild even if the image already exists:
+By default, the image is built only when it is not found locally. After changing or updating the
+source, pass the `build` flag to include those changes in an existing image:
 
 ```shell
 ./sava-vanity/genKeys.sh --docker="sava-vanity:local" --build --prefix="abc" --outDir=".keys"
@@ -63,23 +99,187 @@ binary image even if it already exists:
 ./sava-vanity/genKeys.sh --build --prefix="abc" --outDir=".keys"
 ```
 
-An `outDir` is required so the generated keys are saved to disk; the host directory is created if
-necessary and bind-mounted into the container with write permissions so that generated keys are
-persisted on the host:
+An `outDir` is required so the generated keys are saved to disk. In Docker mode, use a relative
+path without `..` components whose parent directory already exists. The output directory is created
+if necessary and bind-mounted into the container so generated keys persist on the host:
 
 ```shell
 ./sava-vanity/genKeys.sh --docker="sava-vanity:local" --prefix="abc" --outDir=".keys"
 ```
 
+#### Save under `~/.config/solana`
+
+Start this example from the Sava checkout root. It keeps the script's absolute path, then runs
+Docker mode from `~/.config` with the relative output directory `solana`:
+
+```shell
+vanity_script="$PWD/sava-vanity/genKeys.sh"
+mkdir -p "$HOME/.config/solana" &&
+(
+  cd "$HOME/.config" || exit
+  bash "$vanity_script" \
+    --dockerImage=sava-vanity:local \
+    --prefix=jstg \
+    --pCaseSensitive=true \
+    --p1337Numbers=false \
+    --p1337Letters=false \
+    --numKeys=1 \
+    --numThreads=1 \
+    --sigVerify=true \
+    --keyFileFormat=properties \
+    --outDir=solana \
+    --password
+)
+```
+
+Enter your chosen password twice. The encrypted file is saved at
+`~/.config/solana/jstg_/<address>.properties`. It remains a Sava encrypted key file; placing it in
+this directory does not make it directly readable by the Solana CLI.
+
+### Key file formats and Solana CLI compatibility
+
+`--keyFileFormat=properties` is the default and supports password encryption. `--keyFileFormat=json`
+selects a JSON envelope instead. Both formats contain metadata alongside the secret.
+
+Without encryption, `--keyFormat` selects the secret's encoding: `base64KeyPair` (default),
+`base58KeyPair`, `base64PrivateKey`, `base58PrivateKey`, or `jsonKeyPairArray`. The key-pair encodings
+contain 64 bytes; private-key encodings contain the 32-byte seed. Even with
+`--keyFormat=jsonKeyPairArray --keyFileFormat=json`, the file is an object containing a `secret`
+array, not the bare array used by Solana CLI keypair files.
+
+With encryption, Sava always encrypts the full 64-byte key pair; `--keyFormat` does not change the
+encrypted payload. The envelope records the KDF parameters, salt, IV, authenticated public-key
+data, and Base64 ciphertext. The corrected JSON writer stores KDF metadata in a nested `kdf` object.
+Older builds wrote malformed JSON by putting that object inside unescaped quotes. Rebuilding does
+not repair existing files: keep the original, and preserve every ciphertext, salt, IV, AAD and KDF
+parameter value during any recovery or conversion. `verifyKey.sh` reads encrypted properties files,
+so it cannot repair or verify those historical JSON files.
+Decrypt and export the recovered 64 key-pair bytes as a bare JSON array of integers from 0 to 255
+before using the key with the Solana CLI. Changing the filename or extension alone does not convert it.
+
+### Verify signing
+
+Add `--sigVerify=true` to sign a test message with each generated key and verify the signature
+using Sava and the JDK before saving it. This verifies the key pair in memory; it does not reopen
+or decrypt the saved file.
+
+Use `verifyKey.sh` to check an encrypted `.properties` file after it has been saved. Supply the
+full public address you recorded when generating the key, independently of the file's contents.
+Save the address from the generator's `Found account [<address>]` output, or use an independently
+known address. Do not derive the expected address from the selected file or its filename:
+
+```shell
+./sava-vanity/verifyKey.sh --build \
+  --keyFile="$HOME/.config/solana/jstg_/<saved-file>.properties" \
+  --expectedPubKey="<recorded-address>"
+```
+
+Replace `<saved-file>` with the saved filename without its extension and `<recorded-address>` with
+your separately recorded address, then enter the encryption password once when prompted.
+The command decrypts the file with `Signer.fromProperties`, requires the recovered address to match,
+and signs a fresh local challenge. It verifies the signature with Bouncy Castle and JDK SunEC, then
+checks that both reject a changed message. Success prints `PASS` and the public address. The check
+is offline, requires no funds, and leaves the encrypted file unchanged; it does not export the secret
+or submit a transaction. Both Argon2id and PBKDF2 encrypted properties files are supported.
+
+To run the same check in Docker:
+
+```shell
+./sava-vanity/verifyKey.sh --dockerImage=sava-vanity:local --build \
+  --keyFile="$HOME/.config/solana/jstg_/<saved-file>.properties" \
+  --expectedPubKey="<recorded-address>"
+```
+
+Docker runs verification with networking disabled and mounts only the selected key file, read-only.
+The image defaults to a UTF-8 locale. Local verification and local encrypted-key generation require
+`locale charmap` to report UTF-8; the scripts reject another encoding with status 2 before building
+or launching Java. If needed, inspect `locale -a` and select a UTF-8 locale installed on your host
+using `LANG` or `LC_ALL` (an existing `LC_ALL` overrides `LANG`). Direct Java invocations must also
+use a UTF-8 locale so environment and console passwords preserve their intended characters.
+Rebuild older images before using these commands. Password prompting requires an interactive terminal;
+use `--passwordEnv` for non-interactive verification.
+
+The image defaults to user/group `1000:1000`. On rootful native Linux, a private file owned by another
+user may require `--dockerUser="$(id -u):$(id -g)"`. Rootless Docker and user-namespace remapping have
+different mappings: select IDs appropriate to that daemon rather than changing the key's permissions.
+These examples assume a local Docker daemon; a remote daemon receives the password environment and
+resolves the bind-mount path on its own host.
+Building the runtime may need network access and the GitHub Packages credentials described above.
+`--build` refreshes an existing runtime or image after source changes; it can be omitted on subsequent
+checks. A missing runtime or image is built automatically. The script resolves paths from your current
+working directory, resolves the selected file's parent directory physically (including symlinks and
+`..`), and locates its build files relative to itself, so it can also be invoked by an absolute path
+from another directory. Local verification preserves newlines in file and directory names. Docker
+verification rejects paths containing commas, double quotes or newlines before building or launching;
+use local verification for those paths.
+
+For automation, add `--passwordEnv=MY_VANITY_PASSWORD` with that variable already exported.
+`SAVA_VANITY_ENCRYPT_PASSWORD` is also recognized directly; an unset or empty value falls back to
+the prompt. An explicitly selected `--passwordEnv` variable must be exported and nonempty.
+Passwords are never command-line arguments, but Docker administrators can inspect the container's
+environment while it runs.
+
+The default heap is 512 MiB, sufficient for the default Argon2id parameters. For a saved key with a
+larger custom memory cost, use `--maxHeap=3g`. The verifier checks the configured Argon2id memory cost
+plus 128 MiB of headroom before asking for the password and reports a clear error if more heap is needed.
+`--jvm` and `--jvmArgs` accept only `-server`, `-Xms<size>` and `-Xmx<size>`; launcher options that could
+skip verification are rejected. Heap sizes must be positive integers within signed 64-bit bytes,
+optionally suffixed `k`, `m` or `g`. The final `-Xms` must not exceed the final `-Xmx` when both are
+specified. `--maxHeap` overrides any `-Xmx` supplied through those flags. These checks do not cover
+every JVM heap or platform constraint; the JVM can still reject a configuration at startup.
+Verification ignores `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` and `_JAVA_OPTIONS`; builds retain them.
+Bare `--docker` uses `sava-vanity:local`.
+
+Successful verification prints `PASS: Decrypted the saved key and verified signing for <address>`
+and exits with status 0. Argument and locale preflight errors exit 2. Failed checks exit 1;
+JVM startup failures can also exit 1 without a `FAIL` line, and other launch failures may return
+other nonzero statuses. For automation, require both status 0 and that exact `PASS` line containing
+the independently recorded address. `--help` exits 0 without checking a key, and Bash startup files
+such as `BASH_ENV` can exit before the script runs; use a trusted launcher environment. This command
+reads encrypted properties files only.
+
+#### Recover access to keys made by older Docker images
+
+Older scratch images decoded password input as ASCII. For non-ASCII passwords passed through the
+environment handoff or typed at the in-container prompt, each non-ASCII UTF-8 byte became a
+replacement character before key derivation. Different Unicode passwords could therefore become
+the same effective password. ASCII passwords are unaffected.
+
+After rebuilding the image, normal verification preserves Unicode. A file generated by an older
+image may fail with the password originally entered. For that specific case, opt into the historical
+decoding explicitly:
+
+```shell
+./sava-vanity/verifyKey.sh \
+  --keyFile="$HOME/.config/solana/jstg_/<saved-file>.properties" \
+  --expectedPubKey="<recorded-address>" \
+  --legacyDockerPassword
+```
+
+Enter the original password. This recovery check covers both historical environment and console
+input and can also run with `--dockerImage=sava-vanity:local` after rebuilding. There is no automatic
+legacy retry. Successful legacy verification prints a legacy-mode notice, including for an ASCII password
+whose mapping is unchanged. `PASS` still requires the independently supplied
+address and both signature checks; it confirms access to the key, not that the originally intended
+Unicode password was unique.
+
+The recovery option leaves the encrypted file unchanged and does not re-encrypt it. Keep the original
+until a deliberate migration has been completed and verified. Applications performing that migration
+must explicitly reproduce the old bytewise password mapping when loading the old properties, then
+write a new encrypted envelope using the intended password under UTF-8 input. Never silently use the
+legacy mapping for new files. Normal verification also accepts a literal replacement-character
+password unchanged if that is the effective historical password already recorded.
+
 ### Args
 
 * A `prefix` and/or `suffix` must be provided.
 * `outDir` is required so the generated keys are saved to disk.
-* `numThreads` defaults to half of the systems CPU's.
+* `numThreads` defaults to half of the available processors, with a minimum of one.
 * `keyFileFormat` controls the on-disk key file format and may be `properties` (default) or `json`.
 * Each thread will check every `checkFound` iterations if `numKeys` have been found.
 * `p1337Letters` allows alphabetic characters to be replaced by visually similar numbers.
-* `1337Numbers` allows numbers to be replaced by visually similar alphabetic characters.
+* `p1337Numbers` allows numbers to be replaced by visually similar alphabetic characters.
+  The suffix equivalents are `s1337Letters` and `s1337Numbers`.
 * `screen` may be enabled to manage the session so that it can be re-attached if a remote session is disconnected.
   * `ctrl+a -> d` to detach
   * `screen -r` to re-attach
@@ -101,16 +301,18 @@ persisted on the host:
 
 ### Encryption
 
-The generated secret key can be encrypted at rest by enabling the `encrypt` flag. The password is
-never passed on the command line or as a JVM system property (both of which are visible in process
-listings); it is supplied to the Java runtime only via the `SAVA_VANITY_ENCRYPT_PASSWORD`
-environment variable.
+The generated secret key can be encrypted at rest by enabling the `encrypt` flag. Use `--password`
+to enter the password interactively, or `--passwordEnv=ENV_VAR_NAME` to read it from an existing
+environment variable. These options pass it to Java via `SAVA_VANITY_ENCRYPT_PASSWORD`, keeping it
+out of process arguments and JVM system properties.
 
 - [e | encrypt]=false
 - [pw | password] — securely prompts for the password (with confirmation) and forwards it to the
   Java runtime via the environment variable. Implies `encrypt=true`.
 - [pe | passwordEnv]=ENV_VAR_NAME — reads the password from an already-exported environment variable
   for fully non-interactive runs. Implies `encrypt=true`.
+
+`--password` is a prompt flag, not a `--password=<value>` option.
 
 If `encrypt=true` is set without `password`/`passwordEnv`, and the
 `SAVA_VANITY_ENCRYPT_PASSWORD` environment variable is not present, the application falls back to
@@ -120,8 +322,7 @@ reading the password from the interactive Java Console.
 # Securely prompt for the encryption password.
 ./sava-vanity/genKeys.sh --prefix="abc" --outDir=".keys" --password
 
-# Non-interactive: read the password from an existing environment variable.
-export MY_VANITY_PASSWORD="..."
+# Non-interactive: MY_VANITY_PASSWORD must already be exported by your environment.
 ./sava-vanity/genKeys.sh --prefix="abc" --outDir=".keys" --passwordEnv=MY_VANITY_PASSWORD
 ```
 
