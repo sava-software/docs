@@ -29,14 +29,15 @@ account (de)serialization, plus hand-written convenience clients where useful.
 
 ```kotlin build.gradle.kts
 dependencies {
-  implementation("software.sava:idl-clients-spl:$VERSION")
-  implementation("software.sava:idl-clients-bundle:$VERSION")
+  implementation("software.sava:idl-clients-spl:VERSION")
+  implementation("software.sava:idl-clients-bundle:VERSION")
 }
 ```
 
 <Info>
-  These modules are published to GitHub Packages only; the
-  [quickstart](/quickstart#github-packages) shows the repository configuration.
+  Every release is published to GitHub Packages, and selected releases also reach Maven
+  Central; the [quickstart](/quickstart#github-packages) shows the GitHub Packages
+  repository configuration.
 </Info>
 
 ## Usage Examples
@@ -57,63 +58,47 @@ var feePayer = AccountMeta.createFeePayer(/* fee payer public key */);
 var splAccountClient = splClient.createAccountClient(owner, feePayer);
 ```
 
-<a id="typical-transaction-flow"></a>
-
-### Typical Legacy Transaction Flow
+### Typical Transaction Flow
 
 ```java
 Signer signer = ...; // load private key
-var feePayer = AccountMeta.createFeePayer(signer.publicKey());
-var solanaAccounts = SolanaAccounts.MAIN_NET;
 
 try (var httpClient = HttpClient.newHttpClient()) {
   var rpcClient = SolanaRpcClient.build()
       .endpoint(SolanaNetwork.MAIN_NET.getEndpoint())
       .httpClient(httpClient)
       .createClient();
-  
+
   List<Instruction> instructions = List.of(
-      ComputeBudgetUtil.MAX_COMPUTE_BUDGET_IX,
-      ComputeBudgetProgram.setComputeUnitPrice(
-          solanaAccounts.invokedComputeBudgetProgram(),
-          0
-      )
       // TODO: Create and add relevant instructions
   );
-  
-  var simulationTransaction = Transaction.createTx(feePayer, instructions);
-  var simulationFuture = rpcClient.simulateTransaction(simulationTransaction);
-  
-  // Apply a user-provided fee or fetch an estimate from a service such as Helius' Fee API.
-  var cuPriceIx = ComputeBudgetProgram.setComputeUnitPrice(
-      solanaAccounts.invokedComputeBudgetProgram(),
-      42
-  );
-  
-  var simulationResult = simulationFuture.join();
-  
-  var transaction = simulationTransaction
-      .replaceInstruction(0,
-          ComputeBudgetProgram.setComputeUnitLimit(
-              solanaAccounts.invokedComputeBudgetProgram(),
-              // CU usage can be dynamic and may need to be increased.
-              simulationResult.unitsConsumed().getAsInt()
-          )
-      )
-      .replaceInstruction(1, cuPriceIx);
+
+  // Apply a user-provided fee or derive one from an estimate such as Helius' Fee API.
+  // v1 priority fees are total lamports, not a price per compute unit.
+  long priorityFeeLamports = 42;
+  var transaction = TxBuilder.createBuilder()
+      .feePayer(signer.publicKey())
+      .addInstructions(instructions)
+      .priorityFeeLamports(priorityFeeLamports)
+      .createTransaction();
+
+  var simulationResult = rpcClient.simulateTransaction(transaction).join();
+
+  // Usage can change between simulation and execution; add a margin to both limits if needed.
+  transaction.setComputeUnitLimit(simulationResult.unitsConsumed().getAsInt());
+  transaction.setAccountDataSizeLimit(simulationResult.loadedAccountsDataSize());
   transaction.setRecentBlockHash(simulationResult.replacementBlockHash().blockhash());
   transaction.sign(signer);
-  
-  var base64Encoded = transaction.base64EncodeToString();
-  var sig = rpcClient.sendTransaction(base64Encoded).join();
+
+  var sig = rpcClient.sendTransaction(transaction.base64EncodeToString()).join();
   System.out.println(sig);
 }
 ```
 
-v1 transactions are supported on mainnet, and `TxBuilder` builds them from the same
-generated `Instruction` objects; see the [transaction guide](/guides/transactions) for
-construction and signing. The example above uses the legacy transaction factories, which
-remain supported.
+`TxBuilder` builds v1 transactions from the same generated `Instruction` objects; see the
+[transaction guide](/guides/transactions) for budgets, priority fees and signing. A v1
+transaction carries its compute budget in the message, so do not add ComputeBudgetProgram
+instructions: the runtime processes them as no-ops that still consume compute units.
 
 ### Transfer SOL
 
@@ -171,6 +156,7 @@ var validatorVoteAccount = PublicKey.fromBase58Encoded(/* vote account */);
 long stakeLamports = LamportDecimal.fromBigDecimal(BigDecimal.ONE).longValue();
 
 var solanaAccounts = SolanaAccounts.MAIN_NET;
+var splClient = SPLClient.createClient(solanaAccounts);
 
 try (var httpClient = HttpClient.newHttpClient()) {
   var rpcClient = SolanaRpcClient.build()
@@ -181,19 +167,17 @@ try (var httpClient = HttpClient.newHttpClient()) {
   long minRent = rpcClient.getMinimumBalanceForRentExemption(StakeAccount.BYTES).join();
   
   var seed = ZonedDateTime.now(ZoneOffset.UTC).toString();
-  var stakeAccountPubKey = PublicKey.createOffCurveAccountWithAsciiSeed(
+  var stakeAccount = PublicKey.createOffCurveAccountWithAsciiSeed(
       stakeAuthority,
       seed,
       solanaAccounts.stakeProgram()
-  ).publicKey();
+  );
+  var stakeAccountPubKey = stakeAccount.publicKey();
   
-  var createStakeAccountIx = SystemProgram.createAccountWithSeed(
-      solanaAccounts.invokedSystemProgram(),
-      stakeAuthority,     // payer
-      stakeAccountPubKey, // new account
-      stakeAuthority,     // base account, must sign
-      stakeAuthority,     // base key the seed derives from
-      seed,
+  // Creates the account with the seed the derivation returned, which ends in the byte it appended.
+  var createStakeAccountIx = splClient.createAccountWithSeed(
+      stakeAuthority, // payer
+      stakeAccount,   // new account; its base key, stakeAuthority, must sign
       minRent + stakeLamports,
       StakeAccount.BYTES,
       solanaAccounts.stakeProgram()
@@ -241,6 +225,7 @@ try (var httpClient = HttpClient.newHttpClient()) {
   var minRentFuture = rpcClient.getMinimumBalanceForRentExemption(NonceAccount.BYTES);
   
   var solanaAccounts = SolanaAccounts.MAIN_NET;
+  var splClient = SPLClient.createClient(solanaAccounts);
   var seed = "nonce";
   var nonceAccountWithSeed = PublicKey.createOffCurveAccountWithAsciiSeed(
       signer.publicKey(),
@@ -256,20 +241,20 @@ try (var httpClient = HttpClient.newHttpClient()) {
   );
 
   long minRent = minRentFuture.join();
-  var createNonceAccountIx = SystemProgram.createAccountWithSeed(
-      solanaAccounts.invokedSystemProgram(),
-      signer.publicKey(),               // payer
-      nonceAccountWithSeed.publicKey(), // new account
-      signer.publicKey(),               // base account (signer)
-      signer.publicKey(),               // base
-      seed,
+  // Creates the account with the seed the derivation returned, which ends in the byte it appended.
+  var createNonceAccountIx = splClient.createAccountWithSeed(
+      signer.publicKey(),   // payer
+      nonceAccountWithSeed, // new account; its base key, the signer, must sign
       minRent,
       NonceAccount.BYTES,
       solanaAccounts.systemProgram()
   );
   
   var instructions = List.of(createNonceAccountIx, initializeNonceAccountIx);
-  var transaction = Transaction.createTx(signer.publicKey(), instructions);
+  var transaction = TxBuilder.createBuilder()
+      .feePayer(signer.publicKey())
+      .addInstructions(instructions)
+      .createTransaction();
   
   var blockHash = blockHashFuture.join().blockHash();
   transaction.setRecentBlockHash(blockHash);
@@ -278,10 +263,6 @@ try (var httpClient = HttpClient.newHttpClient()) {
   var base64Encoded = transaction.base64EncodeToString();
   var sig = rpcClient.sendTransaction(base64Encoded).join();
   System.out.println("https://explorer.solana.com/tx/" + sig);
-  
-  var nonceAccountInfo = rpcClient.getAccountInfo(nonceAccountWithSeed.publicKey()).join();
-  var nonceAccount = NonceAccount.read(nonceAccountInfo);
-  System.out.println(nonceAccount);
 }
 ```
 
@@ -289,8 +270,8 @@ try (var httpClient = HttpClient.newHttpClient()) {
 
 ```java
 Signer signer = ...;
-var nonceAccountKey = PublicKey.fromBase58Encoded("");
-var sendToKey = PublicKey.fromBase58Encoded("");
+var nonceAccountKey = PublicKey.fromBase58Encoded(/* nonce account */);
+var sendToKey = PublicKey.fromBase58Encoded(/* recipient */);
 var transferSOL = new BigDecimal("0.0");
 
 var solanaAccounts = SolanaAccounts.MAIN_NET;
@@ -305,7 +286,6 @@ try (var httpClient = HttpClient.newHttpClient()) {
   var nonceAccount = NonceAccount.read(nonceAccountInfo);
   System.out.println(nonceAccount);
   
-  var advanceNonceIx = nonceAccount.advanceNonceAccount(solanaAccounts);
   var transferIx = SystemProgram.transferSol(
       solanaAccounts.invokedSystemProgram(),
       signer.publicKey(),
@@ -313,9 +293,12 @@ try (var httpClient = HttpClient.newHttpClient()) {
       LamportDecimal.fromBigDecimal(transferSOL).longValue()
   );
   
-  var instructions = List.of(advanceNonceIx, transferIx);
-  var transaction = Transaction.createTx(signer.publicKey(), instructions);
-  nonceAccount.setNonce(transaction);
+  var transaction = TxBuilder.createBuilder()
+      .feePayer(signer.publicKey())
+      .addInstruction(transferIx)
+      .createTransaction();
+  // setNonce prepends AdvanceNonceAccount; sign the transaction it returns.
+  transaction = nonceAccount.setNonce(solanaAccounts, transaction);
   transaction.sign(signer);
   
   var base64Encoded = transaction.base64EncodeToString();
