@@ -99,7 +99,7 @@ binary image even if it already exists:
 ./sava-vanity/genKeys.sh --build --prefix="abc" --outDir=".keys"
 ```
 
-An `outDir` is required so the generated keys are saved to disk. In Docker mode, use a relative
+An `outDir` is required so the generated keys are saved to disk; its path must not contain spaces. In Docker mode, use a relative
 path without `..` components whose parent directory already exists. The output directory is created
 if necessary and bind-mounted into the container so generated keys persist on the host:
 
@@ -286,7 +286,7 @@ password unchanged if that is the effective historical password already recorded
 
 ### Run Control
 
-- jvmArgs="-server -Xms64M -Xmx128M"
+- [jvm | jvmArgs]="-server -Xms64M -Xmx128M"
 - [d | docker | dockerImage]=
 - [b | build]=false
 - screen=0
@@ -312,7 +312,9 @@ out of process arguments and JVM system properties.
 - [pe | passwordEnv]=ENV_VAR_NAME — reads the password from an already-exported environment variable
   for fully non-interactive runs. Implies `encrypt=true`.
 
-`--password` is a prompt flag, not a `--password=<value>` option.
+`--password` is a prompt flag, not a `--password=<value>` option. A password typed at the prompt
+keeps its leading and trailing spaces and tabs. Earlier checkouts removed them: verify a key
+saved by one with the password typed without them.
 
 If `encrypt=true` is set without `password`/`passwordEnv`, and the
 `SAVA_VANITY_ENCRYPT_PASSWORD` environment variable is not present, the application falls back to
@@ -341,7 +343,7 @@ Argon2id parameter tuning is all-or-nothing: either provide none of `kdfMemoryKB
 `kdfParallelism` and `kdfIterations` (to use the defaults) or provide all three.
 
 Because Argon2id is memory-hard, each concurrent derivation allocates `kdfMemoryKB` of heap
-(default 262144 KB / 256 MiB). When `kdf=argon2id` is selected, `genKeys.sh` automatically sizes
+(default 262144 KB / 256 MiB). When a run encrypts with `kdf=argon2id`, the default, `genKeys.sh` sizes
 the JVM heap to `(kdfMemoryKB × numThreads) + 128 MiB` so concurrent derivations do not exhaust
 the default heap. Passing your own `--jvm` args disables this auto-sizing.
 
