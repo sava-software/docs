@@ -74,17 +74,17 @@ releases to Maven Central. Resolving from GitHub Packages needs a
       repositories {
         mavenCentral()
         maven {
-          url = uri("https://maven.pkg.github.com/sava-software/idl-clients")
-          credentials {
-            username = providers.gradleProperty("gpr.user").get()
-            password = providers.gradleProperty("gpr.token").get()
-          }
+          name = "savaGithubPackages"
+          url = uri("https://maven.pkg.github.com/sava-software/*")
+          credentials(PasswordCredentials::class)
         }
       }
     }
     ```
 
-    Keep `gpr.user` and `gpr.token` in `~/.gradle/gradle.properties`, out of the project.
+    Keep `savaGithubPackagesUsername` and `savaGithubPackagesPassword` in
+    `~/.gradle/gradle.properties`, out of the project; the repository's name selects them. The
+    `sava-software/*` URL serves the packages of every Sava repository.
 
   </Tab>
 
@@ -93,7 +93,7 @@ releases to Maven Central. Resolving from GitHub Packages needs a
     <repositories>
       <repository>
         <id>sava-github</id>
-        <url>https://maven.pkg.github.com/sava-software/idl-clients</url>
+        <url>https://maven.pkg.github.com/sava-software/*</url>
       </repository>
     </repositories>
     ```
