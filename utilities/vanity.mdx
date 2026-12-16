@@ -58,6 +58,43 @@ Enter your chosen password at both prompts. The encrypted key is saved as
 Using one worker prevents concurrent matches from producing additional files after the requested count
 is reached.
 
+### An address a program derives from the key
+
+A program can hold what a key controls at an address it derives from the key, not at the key's own.
+Pass the program and the seeds of that address, and the prefix and suffix are matched against it.
+This search matches a wallet's wrapped SOL token account, which the Associated Token program
+derives from the wallet, the Token program and the mint:
+
+```shell
+./sava-vanity/genKeys.sh \
+  --prefix=sava \
+  --pCaseSensitive=true \
+  --p1337Numbers=false \
+  --p1337Letters=false \
+  --program=ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL \
+  --seeds=key,pubkey:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA,pubkey:So11111111111111111111111111111111111111112 \
+  --numKeys=1 \
+  --outDir=.keys
+```
+
+`--seeds` lists the address's seeds in order, separated by commas. `key` stands for the generated
+key's address and appears exactly once. Every other seed is written as the Solana CLI's
+`find-program-derived-address` writes it: `string:`, `pubkey:` or `hex:` before its value. Write a
+seed that holds a comma or whitespace as `hex:`.
+
+A match prints the key's address, the derived address and its bump:
+
+```text
+Found account [<key address>] with program address [<derived address>] and bump <bump> in <time>
+```
+
+The saved file is the key pair's, named by the key's own address, in the search term's directory.
+For each key the search looks at the eight highest bumps, so it passes over about one key in 256,
+whose address lies at a lower bump.
+
+A runtime or image built before this search existed cannot start it and fails with
+`Could not find or load main class`: pass `--build` once after updating the checkout.
+
 ### Docker
 
 Instead of running the local jlink binary, you can run a Docker image by passing the `docker` flag with the image name
@@ -372,3 +409,10 @@ the default heap. Passing your own `--jvm` args disables this auto-sizing.
 - [sc | sCaseSensitive]=false
 - [sn | s1337Numbers]=true
 - [sl | s1337Letters]=true
+
+### Program Address
+
+Neither has a default, and a search by program address needs both.
+
+- program
+- seeds
