@@ -213,3 +213,25 @@ creating a v1 builder from a parsed `TransactionSkeleton` with `prototypeTransac
 
 The [IDL client examples](/libraries/idl-clients#typical-transaction-flow) show that
 flow with generated program instructions.
+
+`TxBuilder.lifetimeSpecifier` sets the 32 bytes of the lifetime field before the transaction
+is created. `setRecentBlockHash` and signing with a block hash overwrite them.
+
+## Creating a Message That Is Not a Transaction
+
+Some programs take a v1 message that someone signed and execute its instructions later.
+`MessageBuilder` builds such a message: it has no configuration values, no signature
+block follows it, and its lifetime field holds whatever 32 bytes the program expects.
+
+```java
+byte[] message = MessageBuilder.createBuilder()
+    .lifetimeSpecifier(expectedValue)                      // 32 bytes
+    .addInstruction(instruction)
+    .addAccount(AccountMeta.createReadOnlySigner(signer))  // an account no instruction names
+    .serializeMessage();
+```
+
+Accounts are merged and ordered as `TxBuilder` does a transaction's. `firstSigner` names the
+account at index 0, which the format requires to be a writable signer; without it a writable
+signer of the instructions comes first when there is one. None of a transaction's limits is
+applied, since the program that receives the message enforces its own.

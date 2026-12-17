@@ -22,7 +22,7 @@ account (de)serialization, plus hand-written convenience clients where useful.
 
 | Module               | Programs                                                                                                                                                                       |
 |----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `idl-clients-spl`    | Token, Token-2022, Associated Token Account, System, Stake, Stake Pool, Address Lookup Table, Memo, Compute Budget, signature verification precompiles, Attestation Service |
+| `idl-clients-spl`    | Token, Token-2022, Associated Token Account, System, Stake, Stake Pool, Address Lookup Table, Memo, Compute Budget, signature verification precompiles, Attestation Service, Programmatic Signer (devnet) |
 | `idl-clients-bundle` | Jupiter, Kamino, Marginfi, Marinade, Metaplex, Meteora, Orca, Phoenix, Squads, CCTP, Exponent, Loopscale, Neutral Trade, Pyth, Switchboard, Wormhole                           |
 
 ## Build Configuration
@@ -306,3 +306,148 @@ try (var httpClient = HttpClient.newHttpClient()) {
   System.out.println("https://explorer.solana.com/tx/" + sig);
 }
 ```
+
+### Programmatic Signer
+
+<Warning>
+  The [Ed25519 Programmatic Signer](https://github.com/solana-program/programmatic-signer) is deployed on devnet
+  only and its audit is not finished. Its address and instruction layout can still change, and this client follows
+  the deployed program with breaking releases.
+</Warning>
+
+An authority signs a v1 message whose lifetime is the value of a nonce account, and anyone relays it later in an
+ordinary transaction. The program then signs, for the address derived from the authority, the instructions the
+message holds. The client lives in `software.sava.idl.clients.spl.programmatic_signer`, and the generated types,
+its `Nonce` among them, in `gen.types` below it.
+
+The examples follow a cold key that is never online. Messages are built with its address only, the offline machine
+is handed their bytes and hands back a signature for each, and a relayer lands them.
+
+#### Create & Initialize a Nonce Account
+
+`createNonceAccount` returns both instructions, and they belong in one transaction: initialization takes no
+signature, so an account created and left can be initialized by anyone.
+
+```java
+SolanaRpcClient rpcClient = ...; // a devnet client
+Signer payer = ...;
+Signer nonceAccount = ...; // a new key pair, which signs its own creation
+PublicKey coldKey = ...;
+
+var solanaAccounts = SolanaAccounts.MAIN_NET;
+var accounts = ProgrammaticSignerAccounts.ED25519;
+
+// The nonce authority signs instructions the program invokes, so it is the cold key's programmatic signer
+// (or a key that signs the relay transaction), never the cold key alone.
+var programmaticSigner = accounts.programmaticSigner(coldKey).publicKey();
+
+long minRent = rpcClient.getMinimumBalanceForRentExemption(Nonce.BYTES).join();
+var instructions = ProgrammaticNonce.createNonceAccount(
+    solanaAccounts,
+    accounts,
+    payer.publicKey(),
+    nonceAccount.publicKey(),
+    programmaticSigner,
+    minRent
+);
+```
+
+#### Build Execution Messages
+
+`ExecutionMessageBuilder` takes the signer the message begins with and the nonce account as read, then the
+instructions the program is to invoke. Executing a message advances the nonce account to a value derived from that
+message's bytes, so `nextBuilder` builds the message that follows without reading the account again.
+
+```java
+PublicKey coldKey = ...; // the address only
+PublicKey nonceAccountKey = ...;
+PublicKey destination = ...;
+
+var splClient = SPLClient.createClient();
+var accounts = ProgrammaticSignerAccounts.ED25519;
+var programmaticSigner = accounts.programmaticSigner(coldKey).publicKey();
+var signerClient = splClient.createAccountClient(programmaticSigner);
+
+var nonce = Nonce.read(rpcClient.getAccountInfo(nonceAccountKey).join());
+
+var first = ExecutionMessageBuilder
+    .createBuilder(accounts, coldKey, nonce)
+    .addInstruction(signerClient.transferSolLamports(destination, 1_000_000_000L))
+    .createMessage();
+
+// Signed ahead of time: it executes only after the first has.
+var second = first.nextBuilder()
+    .addInstruction(signerClient.transferSolLamports(destination, 1_000_000_000L))
+    .createMessage();
+```
+
+The programmatic signer pays these transfers, so it is the address to fund beforehand, with an ordinary transfer.
+Nothing can be paid from the cold key's own address: its signature over a message never signs an instruction.
+
+A message begins with a writable signer, where a transaction has its fee payer, and nothing is paid from it. Pass a
+key that only signs the message, here the cold key: the program never passes it on as a signer, and its write flag
+reaches only the instructions that name it. A key that signs the relay transaction is passed on as a signer, so as
+the first signer it is a writable signer to every instruction that names it. `addSigner` adds a further signer that
+no instruction names.
+
+A message with a salt and no instructions cancels: executing it advances the nonce to a value nobody could have
+signed for, which voids every message signed for the current value and those signed ahead of them.
+
+```java
+byte[] salt = new byte[32];
+new SecureRandom().nextBytes(salt);
+
+var cancellation = ExecutionMessageBuilder
+    .createBuilder(accounts, coldKey, nonce)
+    .salt(salt)
+    .createMessage();
+```
+
+#### Sign Offline
+
+`ExecutionMessage.read` takes the bytes of a message, `first.message()` above or one built elsewhere: the program's
+own CLI prints them as "Execution message (base64)" when it signs.
+
+```java
+Signer coldSigner = ...;
+byte[] messageBytes = ...;
+
+var message = ExecutionMessage.read(ProgrammaticSignerAccounts.ED25519, messageBytes);
+
+// What the authority is asked to approve.
+var nonceAccountKey = message.nonceAccount();
+byte[] expectedNonce = message.expectedNonce(); // the nonce account's value when this executes
+List<Instruction> payload = message.payload();  // invoked once the nonce has advanced
+
+byte[] signature = coldSigner.sign(messageBytes);
+```
+
+A message signed ahead of another expects `nextNonce()` of the one before it, which the offline machine can check
+from the earlier message's bytes.
+
+`read` refuses a message with no signer, one that does not open with the program's ConsumeNonce, which signed would
+be a transaction anyone could land, and bytes that are not exactly the message the program rebuilds. What else the
+program refuses is left to it, and simulating the relay transaction shows its answer.
+
+#### Relay
+
+The bytes, the signature and the cold key's address are all a relayer needs.
+
+```java
+Signer relayer = ...;
+PublicKey coldKey = ...;
+
+var accounts = ProgrammaticSignerAccounts.ED25519;
+var executeIx = ExecutionMessage.read(accounts, messageBytes).execute(coldKey, signature);
+
+var transaction = TxBuilder.createBuilder()
+    .feePayer(relayer.publicKey())
+    .addInstruction(executeIx)
+    .createTransaction();
+```
+
+The program wants every signer of the message covered: by its signature over the message, by signing the relay
+transaction, or by being the programmatic signer of an authority whose signature is given. The cold key's signature
+covers both itself and its programmatic signer, so one signature is enough here. For a message with further signers,
+`execute(Map<PublicKey, byte[]>, Set<PublicKey>)` takes each authority's signature and the message signers that sign
+the relay transaction.
