@@ -146,6 +146,27 @@ Instruction transferIx = splAccountClient.transferTokenChecked(
 );
 ```
 
+### Memo
+
+`MemoProgram.createMemo` builds a memo for the current Memo program, v4. Every key listed must sign the transaction.
+
+```java
+PublicKey signer = ...;
+byte[] memo = "hello from sava".getBytes(StandardCharsets.UTF_8);
+
+var memoIx = MemoProgram.createMemo(solanaAccounts, List.of(signer), memo);
+```
+
+To invoke the program before it, pass that program in place of `solanaAccounts`:
+
+```java
+var olderMemoIx = MemoProgram.createMemo(solanaAccounts.invokedMemoProgramV2(), List.of(signer), memo);
+```
+
+That is needed where Memo v4 is not deployed, and where Token-2022 is older than 11.1.0, which does not accept a v4
+memo for a transfer into an account that requires one. Mainnet and devnet have both. LiteSVM does not, nor does a
+local validator of any agave release so far.
+
 ### Stake Accounts
 
 ```java

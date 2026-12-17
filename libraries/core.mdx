@@ -35,6 +35,10 @@ var tokenProgram = accounts.invokedTokenProgram();
 var clock = accounts.readClockSysVar();
 ```
 
+Three accessors name a Memo program each: `memoProgram` is `Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo`,
+`memoProgramV2` is `MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`, which the Memo repository calls v3, and
+`memoProgramV4` is the current one, `Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH`.
+
 For a fork or custom deployment, use
 [SolanaAccountsBuilder](https://github.com/sava-software/sava/tree/main/sava-core/src/main/java/software/sava/core/accounts/SolanaAccountsBuilder.java)
 and override only the addresses which differ; every field defaults to its main-net value.
